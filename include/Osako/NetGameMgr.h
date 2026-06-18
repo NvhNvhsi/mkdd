@@ -98,6 +98,9 @@ public:
     int getState() { return mState; }
     int getNetworkNum() { return mNetworkNum; }
     int getNetworkCubes() { return mNetworkCubes; }
+    u8 getRandomSeed() { return mRandomSeed; }
+    u16 getSecretKartFlags() { return mSecretKartFlags; }
+    u16 getLANFlags() { return mLANFlags; }
 
     // Fabricated
     u8 getPadConvNum(u8 idx)
@@ -112,9 +115,9 @@ public:
         return (temp % 4);
     }
 
-    u8 get12ee() { return _12EE; }
+    u8 get12ee() { return m12EE; }
 
-    void set12ee(int val) { _12EE = val; }
+    void set12ee(int val) { m12EE = val; }
 
 private:
     u8 _0[0x96c];              //
@@ -123,8 +126,10 @@ private:
     u8 mNetworkNum;            // C58
     u8 _C59[0x12e8 - 0xC59];   //
     u8 mNetworkCubes;          // 12e8
-    u8 _12e9[0x12ee - 0x12e9]; //
-    u8 _12EE;                  //
+    u8 mRandomSeed;            // 12e9
+    u16 mSecretKartFlags;      // 12ea
+    u16 mLANFlags;             // 12ec
+    u8 m12EE;                  //
     u8 _12EF[0x12f4 - 0x12EF]; //
     u8 mPadConvData[16];       // this might be a double sided array and a union?
     u8 _1304[0x1308 - 0x1304]; //

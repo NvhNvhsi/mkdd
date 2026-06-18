@@ -31,16 +31,6 @@ static const ECharID caCharID[] = {
     TOAD, TOADETTE,
 };
 
-static inline u8 netByte(u32 offset)
-{
-    return *(u8 *)((u8 *)NetGameMgr::mspNetGameMgr + offset);
-}
-
-static inline u16 netHalf(u32 offset)
-{
-    return *(u16 *)((u8 *)NetGameMgr::mspNetGameMgr + offset);
-}
-
 static inline u32 &selectItemValue(LANSelectMode *selectMode, u32 offset)
 {
     return *(u32 *)(*(u8 **)((u8 *)selectMode + offset) + 0x18);
@@ -61,6 +51,7 @@ LANPlayInfo::LANPlayInfo() : mRnd(0) {}
 void LANPlayInfo::init()
 {
     NetGameMgr* netGameMgr = NetGameMgr::mspNetGameMgr;
+    u16 lanFlags;
 
     mMode = 0;
     mPower = 0;
@@ -75,18 +66,19 @@ void LANPlayInfo::init()
     mMapID = 0;
 
     mBattleCrsMask = 0;
+    lanFlags = netGameMgr->getLANFlags();
 
-    if ((*(u16*)((u8*)netGameMgr + 0x12ec) & 0x80) == 0) {
+    if ((lanFlags & 0x80) == 0) {
         mBattleCrsMask |= 0x10;
     }
 
-    if ((*(u16*)((u8*)netGameMgr + 0x12ec) & 0x100) == 0) {
+    if ((lanFlags & 0x100) == 0) {
         mBattleCrsMask |= 0x20;
     }
 
     mRaceCrsMask = 0;
 
-    if ((*(u16*)((u8*)netGameMgr + 0x12ec) & 8) == 0) {
+    if ((lanFlags & 8) == 0) {
         mRaceCrsMask |= 0x1000;
         mRaceCrsMask |= 0x2000;
         mRaceCrsMask |= 0x4000;
@@ -97,7 +89,7 @@ void LANPlayInfo::init()
         mKartEntryFlags[i] = 1;
     }
 
-    mRnd.setSeed(netByte(0x12e9));
+    mRnd.setSeed(netGameMgr->getRandomSeed());
 }
 
 ECourseID LANPlayInfo::getCrsID()
@@ -115,7 +107,7 @@ ECourseID LANPlayInfo::getCrsID()
             if (0x10 <= mCrsNoCounter) {
                 mCrsNoCounter = 0;
             }
-            if ((netHalf(0x12ec) & 8) == 0 && 0xc <= mCrsNoCounter) {
+            if ((NetGameMgr::ptr()->getLANFlags() & 8) == 0 && 0xc <= mCrsNoCounter) {
                 mCrsNoCounter = 0;
             }
             crsNo = mCrsNoCounter++;
@@ -153,13 +145,13 @@ ECourseID LANPlayInfo::getCrsID()
         case 1:
             return caBattleCrsID[mCrsNo];
         case 2:
-            if ((netHalf(0x12ec) & 0x80) == 0) {
+            if ((NetGameMgr::ptr()->getLANFlags() & 0x80) == 0) {
                 crsNo = mCrsNoCounter;
                 if (crsNo == 4) {
                     mCrsNoCounter = crsNo + 1;
                 }
             }
-            if ((netHalf(0x12ec) & 0x100) == 0) {
+            if ((NetGameMgr::ptr()->getLANFlags() & 0x100) == 0) {
                 crsNo = mCrsNoCounter;
                 if (crsNo == 5) {
                     mCrsNoCounter = crsNo + 1;
@@ -231,153 +223,45 @@ u8 LANPlayInfo::getRandomMap(int max, u32 map)
 
 void LANPlayInfo::shuffleKart(int count)
 {
-    u32 random;
-
-    // Ghidra shows both weights as byte-sized temporaries.
-    //
-    // Target:
-    //   bl     KartInfo::getDriverWeight
-    //   clrlwi r23, r3, 24
-    //   ...
-    //   bl     KartInfo::getDriverWeight
-    //   clrlwi r0, r3, 24
-    //
-    // So these must stay u8. If they are int, MWCC compares full 32-bit values
-    // and the generated code diverges.
+    u8 random;
     u8 frontWeight;
     u8 backWeight;
-
-    // Ghidra identifies this as entryOffset.
-    //
-    // Target:
-    //   li   r25, 0
-    //   add  r31, r26, r25
-    //   ...
-    //   addi r25, r25, 4
-    //
-    // It is a byte offset into mKartEntries, not an array index.
-    int entryOffset;
-
-    // Character selection mask.
-    //
-    // Target register:
-    //   r30 = charMask
-    //
-    // It prevents the same character from being selected twice.
     u32 charMask;
-
-    // Display slot selection mask.
-    //
-    // Target register:
-    //   r29 = displayMask
-    //
-    // It prevents the same display/order slot from being selected twice.
     u32 displayMask;
-
-    // Loop counter.
-    //
-    // Target register:
-    //   r28 = index
     int index;
 
     charMask = 0;
     displayMask = 0;
 
-    // If NetGameMgr flag bit 0 is clear, characters 16 and 17 are unavailable.
-    //
-    // Target:
-    //   li   r30, 0
-    //   ...
-    //   oris r30, r30, 0x3
-    //
-    // Therefore this must be written as OR, not assignment. Writing
-    // charMask = 0x30000 tends to produce a different instruction shape.
-    if ((netHalf(0x12ec) & 1) == 0) {
+    if ((NetGameMgr::ptr()->getLANFlags() & 1) == 0) {
         charMask |= 0x30000;
     }
 
-    // Ghidra/target order:
-    //
-    //   lis  r3, caCharID@ha
-    //   li   r28, 0
-    //   addi r24, r3, caCharID@l
-    //   li   r25, 0
-    //
-    // In source form this corresponds to:
-    //   index = 0;
-    //   entryOffset = 0;
-    //
-    // caCharID is not a real source local in Ghidra. MWCC simply keeps the
-    // global array base live in r24 because it is used twice inside the loop.
     index = 0;
-    entryOffset = 0;
 
     while (index < count) {
-        // Per-iteration entry pointer is compiler-created:
-        //
-        //   add r31, this, entryOffset
-        //
-        // The source should not use a persistent KartEntry* induction pointer,
-        // because target recomputes this + entryOffset each iteration.
         random = getMaskedRandom(0x12, charMask);
-        (&mKartEntries[0].mFrontCharID)[entryOffset] = random;
+        mKartEntries[index].mFrontCharID = random;
+        charMask |= 1 << random;
 
-        // Mark selected front character as used.
-        charMask |= 1 << (u8)random;
-
-        // Pick the back character using the updated character mask.
         random = getMaskedRandom(0x12, charMask);
-        (&mKartEntries[0].mBackCharID)[entryOffset] = random;
+        mKartEntries[index].mBackCharID = random;
+        charMask |= 1 << random;
 
-        // Mark selected back character as used.
-        charMask |= 1 << (u8)random;
+        frontWeight = KartInfo::getDriverWeight(caCharID[mKartEntries[index].mFrontCharID]);
+        backWeight = KartInfo::getDriverWeight(caCharID[mKartEntries[index].mBackCharID]);
 
-        // caCharID is the key matching pressure point.
-        //
-        // Target keeps caCharID in r24:
-        //   lwzx r3, r24, r0
-        //
-        // Near matches often keep caCharID in r25 and entryOffset in r31.
-        // That is the remaining mismatch, but Ghidra does not justify adding a
-        // real local pointer such as:
-        //   const ECharID* charIDs = caCharID;
-        //
-        // So this version keeps the realistic source expression.
-        frontWeight = KartInfo::getDriverWeight(
-            caCharID[(&mKartEntries[0].mFrontCharID)[entryOffset]]);
-
-        backWeight = KartInfo::getDriverWeight(
-            caCharID[(&mKartEntries[0].mBackCharID)[entryOffset]]);
-
-        // Target:
-        //   cmplw frontWeight, backWeight
-        //   blt   choose back character
-        //
-        // So the clearest source form is:
-        //   if (frontWeight < backWeight) choose back;
-        //   else choose front;
         if (frontWeight < backWeight) {
-            random = getRideKart((&mKartEntries[0].mBackCharID)[entryOffset]);
-            (&mKartEntries[0].mKartID)[entryOffset] = random;
+            mKartEntries[index].mKartID = getRideKart(mKartEntries[index].mBackCharID);
         } else {
-            random = getRideKart((&mKartEntries[0].mFrontCharID)[entryOffset]);
-            (&mKartEntries[0].mKartID)[entryOffset] = random;
+            mKartEntries[index].mKartID = getRideKart(mKartEntries[index].mFrontCharID);
         }
 
-        // Pick randomized display number among the active entries.
         random = getMaskedRandom(count, displayMask);
-        (&mKartEntries[0].mDisplayNo)[entryOffset] = random;
+        mKartEntries[index].mDisplayNo = random;
+        displayMask |= 1 << random;
 
-        // Mark display slot as used.
-        displayMask |= 1 << (u8)random;
-
-        // Target order:
-        //   index++
-        //   entryOffset += 4
-        //
-        // 4 is sizeof(KartEntry).
         index++;
-        entryOffset += 4;
     }
 }
 
@@ -403,36 +287,36 @@ EKartID LANPlayInfo::getRideKart(u8 charId)
 {
     switch (charId) {
     case 1:
-        if (SystemRecord::tstSecretKart(RATTLE_BUGGY, netHalf(0x12ea))) {
+        if (SystemRecord::tstSecretKart(RATTLE_BUGGY, NetGameMgr::ptr()->getSecretKartFlags())) {
             return RATTLE_BUGGY;
         }
     case 0:
         return GOO_GOO_BUGGY;
     case 2:
-        if (SystemRecord::tstSecretKart(PARA_WING, netHalf(0x12ea))) {
+        if (SystemRecord::tstSecretKart(PARA_WING, NetGameMgr::ptr()->getSecretKartFlags())) {
             return PARA_WING;
         }
     case 3:
         return KOOPA_DASHER;
     case 5:
-        if (SystemRecord::tstSecretKart(BLOOM_COACH, netHalf(0x12ea))) {
+        if (SystemRecord::tstSecretKart(BLOOM_COACH, NetGameMgr::ptr()->getSecretKartFlags())) {
             return BLOOM_COACH;
         }
     case 4:
         return HEART_COACH;
     case 9:
-        if (SystemRecord::tstSecretKart(WALUIGI_RACER, netHalf(0x12ea))) {
+        if (SystemRecord::tstSecretKart(WALUIGI_RACER, NetGameMgr::ptr()->getSecretKartFlags())) {
             return WALUIGI_RACER;
         }
     case 7:
-        if (SystemRecord::tstSecretKart(GREEN_FIRE, netHalf(0x12ea))) {
+        if (SystemRecord::tstSecretKart(GREEN_FIRE, NetGameMgr::ptr()->getSecretKartFlags())) {
             return GREEN_FIRE;
         }
         return RED_FIRE;
     case 8:
         return WARIO_CAR;
     case 11:
-        if (SystemRecord::tstSecretKart(TURBO_BIRDO, netHalf(0x12ea))) {
+        if (SystemRecord::tstSecretKart(TURBO_BIRDO, NetGameMgr::ptr()->getSecretKartFlags())) {
             return TURBO_BIRDO;
         }
     case 10:
@@ -440,19 +324,19 @@ EKartID LANPlayInfo::getRideKart(u8 charId)
     case 12:
         return DK_JUMBO;
     case 13:
-        if (SystemRecord::tstSecretKart(BARREL_TRAIN, netHalf(0x12ea))) {
+        if (SystemRecord::tstSecretKart(BARREL_TRAIN, NetGameMgr::ptr()->getSecretKartFlags())) {
             return BARREL_TRAIN;
         }
         return GOO_GOO_BUGGY;
     case 14:
         return KOOPA_KING;
     case 15:
-        if (SystemRecord::tstSecretKart(BULLET_BLASTER, netHalf(0x12ea))) {
+        if (SystemRecord::tstSecretKart(BULLET_BLASTER, NetGameMgr::ptr()->getSecretKartFlags())) {
             return BULLET_BLASTER;
         }
         return KOOPA_DASHER;
     case 17:
-        if (SystemRecord::tstSecretKart(TOADETTE_KART, netHalf(0x12ea))) {
+        if (SystemRecord::tstSecretKart(TOADETTE_KART, NetGameMgr::ptr()->getSecretKartFlags())) {
             return TOADETTE_KART;
         }
     case 16:
